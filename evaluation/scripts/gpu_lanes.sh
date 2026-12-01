@@ -50,7 +50,8 @@ for c in "${chosen[@]}"; do
 done
 if [[ -n "$wait_on" ]]; then dep="${dep:+$dep,}afterany$wait_on"; fi
 
-out=$("$real" "${args[@]}" ${dep:+--dependency="$dep"})
+# sbatch options must precede the script: anything after it is passed to the script as an argument
+out=$("$real" ${dep:+--dependency="$dep"} "${args[@]}")
 jid=${out%%;*}
 for c in "${chosen[@]}"; do echo "$jid" > "$GPU_LANES_STATE/lane_${c#* }"; done
 echo "gpu_lanes: job $jid ($g GPUs) lanes [$(printf '%s ' "${chosen[@]#* }")] after '${wait_on#:}'" >&2
