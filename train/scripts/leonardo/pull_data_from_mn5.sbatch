@@ -39,7 +39,7 @@ DATASETS=(v2 v2_ca v2_gl v2_no multimodal_v1 v1_multimodal_eu_en multimodal_124 
 # Leonardo copy of the images by fix_image_paths.py once copied and verified.
 MULTIMODAL=(multimodal_v1 v1_multimodal_eu_en multimodal_124 multimodal_eu_124)
 FIX_SCRIPT="${SLURM_SUBMIT_DIR:-.}/fix_image_paths.py"
-PY_ENV=/leonardo_work/AIFAC_5C0_261/environments/env_torch_2_9_megratron2
+PY_ENV=/leonardo_work/AIFAC_S07_127/environments/env_torch_2_9_megratron2
 
 DONE_FLAG="$HOME/.mn5_pull_data.done"
 CHAIN_MAX=8

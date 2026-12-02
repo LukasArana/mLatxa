@@ -8,29 +8,30 @@
 # [MN5] mLatxa grid run (2 epochs, max_length 8192). Replaced on 2026-11-19; previous version saved as Qwen3.5-VL-9B-Instruct_v2.sh.bak-20261119 if it existed.
 # [MN5] Generated 2026-11-19 from Qwen3.5-VL-9B-Instruct_v2_multimodal_eu_512.sh (runs v5/v8-9B); only job name, caches and image cap changed.
 #SBATCH --job-name=Qwen3.5-VL-9B-Instruct_v2
-# NOTE: MN5 file says 64, but the queued MN5 job was submitted with -N 32
-#SBATCH --nodes=32
+# 2026-12-02: 65 nodes on boost_qos_bprod (min 65), trained on 64 healthy ones (global batch 512
+# needs DP=64); the spare absorbs one bad node (job 65763724 died on a node prolog failure).
+#SBATCH --nodes=65
 #SBATCH --ntasks-per-node=1
 #SBATCH --cpus-per-task=32
 #SBATCH --gres=gpu:4
 #SBATCH --time 24:00:00
 #SBATCH --account=AIFAC_S07_127
 #SBATCH --partition=boost_usr_prod
-#SBATCH --qos=normal
+#SBATCH --qos=boost_qos_bprod   # high-priority QOS: min 65 nodes, max 256
 #SBATCH --output=logs/%j.out
 #SBATCH --error=logs/%j.err
 #SBATCH --exclusive
 
 # --- Paths ---
-# Env + base models still live in the ended project's work area (AIFAC_5C0_261);
-# data, caches and checkpoints go to the active project's $WORK (AIFAC_S07_127).
+# Base models still live in the ended project's work area (AIFAC_5C0_261); the env,
+# data, caches and checkpoints are in the active project's $WORK (AIFAC_S07_127).
 export OLD_WORK=/leonardo_work/AIFAC_5C0_261
 export WORK=/leonardo_work/AIFAC_S07_127
 export DATA_DIR="$WORK/lukas/data_mn5"
 export OUT_DIR="$WORK/lukas/multimodalModels/${SLURM_JOB_NAME}"
 
 # --- Environment Activation ---
-source $OLD_WORK/environments/env_torch_2_9_megratron2/bin/activate
+source $WORK/environments/env_torch_2_9_megratron2/bin/activate
 
 # --- Directory Setup & Variables ---
 export TMPDIR="$WORK/lukas/tmp"
@@ -48,10 +49,8 @@ export LC_ALL=en_US.UTF-8
 export LANG=en_US.UTF-8
 export LANGUAGE=en_US.UTF-8
 export OMP_NUM_THREADS=4
-# USE_NODES=N trains on the first N nodes of a larger allocation, e.g. the high-priority QOS (min 65 nodes):
-#   USE_NODES=64 sbatch --nodes 65 --qos boost_qos_bprod --dependency=singleton scripts/leonardo/Qwen3.5-VL-9B-Instruct_v2.sh
-export NNODES=${USE_NODES:-$SLURM_NNODES}
-export NODELIST=$(scontrol show hostnames $SLURM_JOB_NODELIST | head -n $NNODES | paste -sd, -)
+# Trains on USE_NODES (default 64) healthy nodes of the allocation; the rest are spares.
+export TRAIN_NODES=${USE_NODES:-64}
 export GPUS_PER_NODE=4
 
 # --- Network & Distributed Config (Leonardo Booster) ---
@@ -73,7 +72,17 @@ export video_max_token_num=0
 export IMAGE_MAX_TOKEN_NUM=124
 
 export MASTER_PORT=9327
-export MAIN_PROCESS_IP=$(scontrol show hostnames $SLURM_JOB_NODELIST | head -n 1)
+# --- Pick $TRAIN_NODES nodes that see all 4 GPUs ---
+HEALTHY=$(srun -N $SLURM_NNODES --ntasks-per-node=1 bash -c \
+    'n=$(timeout 120 nvidia-smi -L 2>/dev/null | grep -c "^GPU"); [ "$n" -eq 4 ] && echo $SLURMD_NODENAME' | sort)
+echo "Healthy nodes: $(echo "$HEALTHY" | grep -c .) / $SLURM_NNODES"
+if [ "$(echo "$HEALTHY" | grep -c .)" -lt "$TRAIN_NODES" ]; then
+    echo "Fewer than $TRAIN_NODES healthy nodes, aborting" >&2; exit 1
+fi
+export NODELIST=$(echo "$HEALTHY" | head -n $TRAIN_NODES | paste -sd,)
+export NNODES=$TRAIN_NODES
+export MAIN_PROCESS_IP=$(echo "$HEALTHY" | head -n 1)
+echo "Unused node(s): $(comm -23 <(scontrol show hostnames $SLURM_JOB_NODELIST | sort) <(echo "$HEALTHY" | head -n $TRAIN_NODES))"
 
 # --- Auto-resume from the newest checkpoint of this job name ---
 RESUME_ARGS=()
