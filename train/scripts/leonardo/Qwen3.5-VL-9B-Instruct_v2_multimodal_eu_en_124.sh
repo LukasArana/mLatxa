@@ -24,15 +24,16 @@
 #SBATCH --exclusive
 
 # --- Paths ---
-# Base models still live in the ended project's work area (AIFAC_5C0_261); the env,
-# data, caches and checkpoints are in the active project's $WORK (AIFAC_S07_127).
+# Env + base models still live in the ended project's work area (AIFAC_5C0_261);
+# data, caches and checkpoints go to the active project's $WORK (AIFAC_S07_127).
 export OLD_WORK=/leonardo_work/AIFAC_5C0_261
 export WORK=/leonardo_work/AIFAC_S07_127
 export DATA_DIR="$WORK/lukas/data_mn5"
 export OUT_DIR="$WORK/lukas/multimodalModels/${SLURM_JOB_NAME}"
 
 # --- Environment Activation ---
-source $WORK/environments/env_torch_2_9_megratron2/bin/activate
+# Kept on the old env while the 2026-12-02 queued run finishes; switch to $WORK/environments/... afterwards.
+source $OLD_WORK/environments/env_torch_2_9_megratron2/bin/activate
 
 # --- Directory Setup & Variables ---
 export TMPDIR="$WORK/lukas/tmp"
