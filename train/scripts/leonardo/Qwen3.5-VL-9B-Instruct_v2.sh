@@ -48,7 +48,10 @@ export LC_ALL=en_US.UTF-8
 export LANG=en_US.UTF-8
 export LANGUAGE=en_US.UTF-8
 export OMP_NUM_THREADS=4
-export NNODES=$SLURM_NNODES
+# USE_NODES=N trains on the first N nodes of a larger allocation, e.g. the high-priority QOS (min 65 nodes):
+#   USE_NODES=64 sbatch --nodes 65 --qos boost_qos_bprod --dependency=singleton scripts/leonardo/Qwen3.5-VL-9B-Instruct_v2.sh
+export NNODES=${USE_NODES:-$SLURM_NNODES}
+export NODELIST=$(scontrol show hostnames $SLURM_JOB_NODELIST | head -n $NNODES | paste -sd, -)
 export GPUS_PER_NODE=4
 
 # --- Network & Distributed Config (Leonardo Booster) ---
@@ -87,7 +90,7 @@ echo "Launching $NNODES-node training on Head Node: $MAIN_PROCESS_IP at Port: $M
 nvidia-smi topo -m
 
 # --- Training Launch ---
-srun accelerate launch \
+srun --nodes=$NNODES --nodelist=$NODELIST --ntasks=$NNODES --ntasks-per-node=1 accelerate launch \
     --num_processes $(( NNODES * GPUS_PER_NODE )) \
     --num_machines $NNODES \
     --mixed_precision bf16 \

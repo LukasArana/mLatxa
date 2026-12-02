@@ -8,15 +8,17 @@
 # [MN5] mLatxa grid run (2 epochs, max_length 8192). Replaced on 2026-11-19; previous version saved as Qwen3.5-VL-9B-Instruct_v2_multimodal_en_124.sh.bak-20261119 if it existed.
 # [MN5] Generated 2026-11-19 from Qwen3.5-VL-9B-Instruct_v2_multimodal_eu_512.sh (runs v5/v8-9B); only job name, caches and image cap changed.
 #SBATCH --job-name=Qwen3.5-VL-9B-Instruct_v2_multimodal_en_124
-# NOTE: MN5 file says 64, but the queued MN5 job was submitted with -N 32
-#SBATCH --nodes=32
+# 2026-12-02: resumed from the MN5 checkpoint (64 nodes there). Ask for 65 nodes, train on 64
+# healthy ones (boost_qos_bprod needs >= 65 nodes; global batch 512 needs DP=64). The spare
+# also absorbs one bad node. Checkpoints resume from $OUT_DIR/v*/checkpoint-* (MN5 copy in v0-mn5/).
+#SBATCH --nodes=65
 #SBATCH --ntasks-per-node=1
 #SBATCH --cpus-per-task=32
 #SBATCH --gres=gpu:4
 #SBATCH --time 24:00:00
 #SBATCH --account=AIFAC_S07_127
 #SBATCH --partition=boost_usr_prod
-#SBATCH --qos=normal
+#SBATCH --qos=boost_qos_bprod   # high-priority QOS: min 65 nodes, max 256
 #SBATCH --output=logs/%j.out
 #SBATCH --error=logs/%j.err
 #SBATCH --exclusive
@@ -48,7 +50,7 @@ export LC_ALL=en_US.UTF-8
 export LANG=en_US.UTF-8
 export LANGUAGE=en_US.UTF-8
 export OMP_NUM_THREADS=4
-export NNODES=$SLURM_NNODES
+export TRAIN_NODES=64
 export GPUS_PER_NODE=4
 
 # --- Network & Distributed Config (Leonardo Booster) ---
@@ -70,7 +72,17 @@ export video_max_token_num=0
 export IMAGE_MAX_TOKEN_NUM=124
 
 export MASTER_PORT=9327
-export MAIN_PROCESS_IP=$(scontrol show hostnames $SLURM_JOB_NODELIST | head -n 1)
+# --- Pick $TRAIN_NODES nodes that see all 4 GPUs (one spare is allocated) ---
+HEALTHY=$(srun -N $SLURM_NNODES --ntasks-per-node=1 bash -c \
+    'n=$(timeout 120 nvidia-smi -L 2>/dev/null | grep -c "^GPU"); [ "$n" -eq 4 ] && echo $SLURMD_NODENAME' | sort)
+echo "Healthy nodes: $(echo "$HEALTHY" | grep -c .) / $SLURM_NNODES"
+if [ "$(echo "$HEALTHY" | grep -c .)" -lt "$TRAIN_NODES" ]; then
+    echo "Fewer than $TRAIN_NODES healthy nodes, aborting" >&2; exit 1
+fi
+export TRAIN_NODELIST=$(echo "$HEALTHY" | head -n $TRAIN_NODES | paste -sd,)
+export NNODES=$TRAIN_NODES
+export MAIN_PROCESS_IP=$(echo "$HEALTHY" | head -n 1)
+echo "Unused node(s): $(comm -23 <(scontrol show hostnames $SLURM_JOB_NODELIST | sort) <(echo "$HEALTHY" | head -n $TRAIN_NODES))"
 
 # --- Auto-resume from the newest checkpoint of this job name ---
 RESUME_ARGS=()
@@ -87,7 +99,9 @@ echo "Launching $NNODES-node training on Head Node: $MAIN_PROCESS_IP at Port: $M
 nvidia-smi topo -m
 
 # --- Training Launch ---
-srun accelerate launch \
+# --machine_rank uses SLURM_NODEID, which srun numbers 0..NNODES-1 within this step, in
+# the same sorted order as TRAIN_NODELIST, so rank 0 runs on MAIN_PROCESS_IP.
+srun -N $NNODES --ntasks-per-node=1 -w $TRAIN_NODELIST accelerate launch \
     --num_processes $(( NNODES * GPUS_PER_NODE )) \
     --num_machines $NNODES \
     --mixed_precision bf16 \
